@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cắt và Che Thông Tin Trang Đầu PDF</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <style>
+    body {
+      margin: 0;
+      padding: 24px;
+      background: #f3f4f6;
+      color: #1f2937;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+
+    .container {
+      max-width: 1000px;
+      margin: 0 auto;
+      padding: 24px;
+      background: #fff;
+      border-radius: 12px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+    }
+
+    h1 {
+      margin-top: 0;
+      color: #111827;
+      font-size: 24px;
+    }
+
+    .guide {
+      color: #4b5563;
+      line-height: 1.55;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      margin: 20px 0;
+      padding: 16px;
+      background: #f9fafb;
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+    }
+
+    input[type="file"], select, button {
+      padding: 9px 12px;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      background: #fff;
+      font: inherit;
+    }
+
+    input[type="file"] {
+      flex: 1 1 280px;
+      min-width: 0;
+    }
+
+    label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    button {
+      border: 0;
+      color: #fff;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      background: #9ca3af;
+      cursor: not-allowed;
+    }
+
+    #undoBtn, #clearBtn {
+      background: #d97706;
+    }
+
+    #clearBtn {
+      background: #dc2626;
+    }
+
+    #processBtn {
+      background: #16a34a;
+    }
+
+    .file-list {
+      max-height: 120px;
+      overflow-y: auto;
+      color: #4b5563;
+      font-size: 13px;
+    }
+
+    .status {
+      min-height: 24px;
+      margin: 12px 0;
+      color: #1d4ed8;
+      font-weight: 600;
+    }
+
+    .workspace {
+      display: flex;
+      min-height: 300px;
+      justify-content: center;
+      align-items: flex-start;
+      overflow: auto;
+      padding: 20px;
+      background: #e5e7eb;
+      border-radius: 8px;
+    }
+
+    canvas {
+      max-width: 100%;
+      height: auto;
+      background: #fff;
+      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
+      cursor: crosshair;
+      touch-action: none;
+    }
+
+    @media (max-width: 600px) {
+      body {
+        padding: 12px;
+      }
+
+      .container {
+        padding: 16px;
+      }
+
+      .workspace {
+        padding: 8px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <h1>Cắt và che thông tin trang đầu PDF</h1>
+    <p class="guide">
+      Chọn một hoặc nhiều file PDF. Kéo trên bản xem trước để chọn vùng cần che;
+      vùng đã chọn sẽ áp dụng lên <strong>trang đầu của tất cả file</strong>.
+      Bạn có thể tải từng kết quả trong ZIP hoặc gộp tất cả thành một PDF.
+    </p>
+
+    <div class="toolbar">
+      <input type="file" id="fileInput" multiple accept=".pdf,application/pdf" aria-label="Chọn các file PDF">
+      <label for="colorSelect">Màu che:
+        <select id="colorSelect">
+          <option value="#ffffff">Trắng</option>
+          <option value="#000000">Đen</option>
+        </select>
+      </label>
+      <label for="outputMode">Đầu ra:
+        <select id="outputMode">
+          <option value="zip">Một file ZIP (PDF riêng lẻ)</option>
+          <option value="merge">Gộp thành một PDF</option>
+        </select>
+      </label>
+      <button type="button" id="undoBtn" disabled>Lùi lại</button>
+      <button type="button" id="clearBtn" disabled>Xóa vùng chọn</button>
+      <button type="button" id="processBtn" disabled>Cắt, che và tải xuống</button>
+    </div>
+
+    <ul class="file-list" id="fileList"></ul>
+    <div class="status" id="statusText" role="status" aria-live="polite">
+      Vui lòng chọn các file PDF cần xử lý.
+    </div>
+    <div class="workspace">
+      <canvas id="previewCanvas" aria-label="Bản xem trước trang đầu PDF"></canvas>
+    </div>
+  </main>
+
+  <script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    const fileInput = document.getElementById('fileInput');
+    const fileList = document.getElementById('fileList');
+    const canvas = document.getElementById('previewCanvas');
+    const ctx = canvas.getContext('2d');
+    const colorSelect = document.getElementById('colorSelect');
+    const outputMode = document.getElementById('outputMode');
+    const undoBtn = document.getElementById('undoBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const processBtn = document.getElementById('processBtn');
+    const statusText = document.getElementById('statusText');
+
+    let selectedFiles = [];
+    let baseImage = null;
+    let boxes = [];
+    let isDrawing = false;
+    let startX = 0;
+    let startY = 0;
+    let selectionVersion = 0;
+
+    fileInput.addEventListener('change', async () => {
+      const currentVersion = ++selectionVersion;
+      selectedFiles = Array.from(fileInput.files || []);
+      boxes = [];
+      baseImage = null;
+      processBtn.disabled = true;
+      undoBtn.disabled = true;
+      clearBtn.disabled = true;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      fileList.replaceChildren();
+
+      if (selectedFiles.length === 0) {
+        statusText.textContent = 'Vui lòng chọn các file PDF cần xử lý.';
+        return;
+      }
+
+      selectedFiles.forEach(file => {
+        const item = document.createElement('li');
+        item.textContent = file.name;
+        fileList.appendChild(item);
+      });
+
+      statusText.textContent = `Đang tải bản xem trước: ${selectedFiles[0].name}...`;
+
+      try {
+        const loadingTask = pdfjsLib.getDocument({
+          data: await selectedFiles[0].arrayBuffer()
+        });
+        const pdf = await loadingTask.promise;
+        if (currentVersion !== selectionVersion) {
+          await pdf.destroy();
+          return;
+        }
+        if (pdf.numPages < 1) {
+          throw new Error('File PDF đầu tiên không có trang nào.');
+        }
+
+        const page = await pdf.getPage(1);
+        const viewport = page.getViewport({ scale: 1.5 });
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        await pdf.destroy();
+
+        if (currentVersion !== selectionVersion) return;
+        baseImage = new Image();
+        baseImage.onload = () => {
+          if (currentVersion !== selectionVersion) return;
+          redraw();
+          processBtn.disabled = false;
+          statusText.textContent =
+            `Đã chọn ${selectedFiles.length} file. Kéo trên bản xem trước để tạo vùng che.`;
+        };
+        baseImage.onerror = () => {
+          if (currentVersion === selectionVersion) {
+            statusText.textContent = 'Không thể tạo bản xem trước PDF.';
+          }
+        };
+        baseImage.src = canvas.toDataURL('image/png');
+      } catch (error) {
+        if (currentVersion !== selectionVersion) return;
+        statusText.textContent = `Không thể mở PDF: ${error.message || error}`;
+      }
+    });
+
+    function getCanvasPosition(event) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: Math.max(0, Math.min(canvas.width, (event.clientX - rect.left) * canvas.width / rect.width)),
+        y: Math.max(0, Math.min(canvas.height, (event.clientY - rect.top) * canvas.height / rect.height))
+      };
+    }
+
+    canvas.addEventListener('pointerdown', event => {
+      if (!baseImage) return;
+      isDrawing = true;
+      canvas.setPointerCapture(event.pointerId);
+      const position = getCanvasPosition(event);
+      startX = position.x;
+      startY = position.y;
+    });
+
+    canvas.addEventListener('pointermove', event => {
+      if (!isDrawing) return;
+      const position = getCanvasPosition(event);
+      redraw();
+      drawBox(
+        Math.min(startX, position.x),
+        Math.min(startY, position.y),
+        Math.abs(position.x - startX),
+        Math.abs(position.y - startY),
+        '#ef4444'
+      );
+    });
+
+    canvas.addEventListener('pointerup', event => {
+      if (!isDrawing) return;
+      isDrawing = false;
+      const position = getCanvasPosition(event);
+      const x = Math.min(startX, position.x);
+      const y = Math.min(startY, position.y);
+      const width = Math.abs(position.x - startX);
+      const height = Math.abs(position.y - startY);
+
+      if (width > 5 && height > 5) {
+        boxes.push({
+          rx: x / canvas.width,
+          ry: y / canvas.height,
+          rw: width / canvas.width,
+          rh: height / canvas.height
+        });
+      }
+      redraw();
+      updateSelectionButtons();
+    });
+
+    canvas.addEventListener('pointercancel', () => {
+      isDrawing = false;
+      redraw();
+    });
+
+    colorSelect.addEventListener('change', redraw);
+
+    undoBtn.addEventListener('click', () => {
+      boxes.pop();
+      redraw();
+      updateSelectionButtons();
+    });
+
+    clearBtn.addEventListener('click', () => {
+      boxes = [];
+      redraw();
+      updateSelectionButtons();
+    });
+
+    function drawBox(x, y, width, height, outlineColor) {
+      ctx.fillStyle = colorSelect.value;
+      ctx.fillRect(x, y, width, height);
+      ctx.strokeStyle = outlineColor;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x, y, width, height);
+    }
+
+    function redraw() {
+      if (!baseImage) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(baseImage, 0, 0);
+      boxes.forEach(box => {
+        drawBox(
+          box.rx * canvas.width,
+          box.ry * canvas.height,
+          box.rw * canvas.width,
+          box.rh * canvas.height,
+          '#2563eb'
+        );
+      });
+    }
+
+    function updateSelectionButtons() {
+      undoBtn.disabled = boxes.length === 0;
+      clearBtn.disabled = boxes.length === 0;
+    }
+
+    async function renderFirstPageWithRedactions(file, redactionBoxes, fillColor) {
+      const fileBytes = await file.arrayBuffer();
+      const sourcePdf = await PDFLib.PDFDocument.load(fileBytes);
+      if (sourcePdf.getPageCount() === 0) {
+        throw new Error(`${file.name} không có trang nào.`);
+      }
+
+      const renderPdf = await pdfjsLib.getDocument({ data: fileBytes.slice(0) }).promise;
+      try {
+        const page = await renderPdf.getPage(1);
+        const scale = 1.5;
+        const viewport = page.getViewport({ scale });
+        const pageCanvas = document.createElement('canvas');
+        pageCanvas.width = Math.ceil(viewport.width);
+        pageCanvas.height = Math.ceil(viewport.height);
+        const pageContext = pageCanvas.getContext('2d');
+        if (!pageContext) throw new Error('Không thể tạo canvas xử lý PDF.');
+        pageContext.fillStyle = '#ffffff';
+        pageContext.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+        await page.render({ canvasContext: pageContext, viewport }).promise;
+
+        pageContext.fillStyle = fillColor;
+        redactionBoxes.forEach(box => {
+          pageContext.fillRect(
+            box.rx * pageCanvas.width,
+            box.ry * pageCanvas.height,
+            box.rw * pageCanvas.width,
+            box.rh * pageCanvas.height
+          );
+        });
+
+        const imageBlob = await new Promise((resolve, reject) => {
+          pageCanvas.toBlob(blob => {
+            if (blob) resolve(blob);
+            else reject(new Error(`Không thể tạo ảnh cho ${file.name}.`));
+          }, 'image/png');
+        });
+        const outputPdf = await PDFLib.PDFDocument.create();
+        const image = await outputPdf.embedPng(await imageBlob.arrayBuffer());
+        const outputPage = outputPdf.addPage([
+          viewport.width / scale,
+          viewport.height / scale
+        ]);
+        outputPage.drawImage(image, {
+          x: 0,
+          y: 0,
+          width: outputPage.getWidth(),
+          height: outputPage.getHeight()
+        });
+        return await outputPdf.save();
+      } finally {
+        await renderPdf.destroy();
+      }
+    }
+
+    processBtn.addEventListener('click', async () => {
+      if (selectedFiles.length === 0 || !baseImage) return;
+      if (boxes.length === 0) {
+        statusText.textContent = 'Bạn chưa chọn vùng thông tin cần che.';
+        return;
+      }
+
+      processBtn.disabled = true;
+      fileInput.disabled = true;
+      colorSelect.disabled = true;
+      outputMode.disabled = true;
+      const zip = new JSZip();
+      let mergedPdf = null;
+      const usedNames = new Set();
+      const redactionBoxes = boxes.map(box => ({ ...box }));
+      const selectedOutputMode = outputMode.value;
+
+      try {
+        if (selectedOutputMode === 'merge') {
+          mergedPdf = await PDFLib.PDFDocument.create();
+        }
+
+        for (let index = 0; index < selectedFiles.length; index++) {
+          const file = selectedFiles[index];
+          statusText.textContent =
+            `Đang cắt và che (${index + 1}/${selectedFiles.length}): ${file.name}...`;
+          const pdfBytes = await renderFirstPageWithRedactions(
+            file,
+            redactionBoxes,
+            colorSelect.value
+          );
+
+          if (selectedOutputMode === 'merge') {
+            const processedPdf = await PDFLib.PDFDocument.load(pdfBytes);
+            if (!mergedPdf) throw new Error('Không thể tạo file PDF gộp.');
+            const pages = await mergedPdf.copyPages(
+              processedPdf,
+              processedPdf.getPageIndices()
+            );
+            pages.forEach(page => mergedPdf.addPage(page));
+          } else {
+            zip.file(getUniquePdfName(file.name, usedNames), pdfBytes);
+          }
+        }
+
+        let outputBlob;
+        let outputFileName;
+        if (selectedOutputMode === 'merge') {
+          statusText.textContent = 'Đang tạo file PDF đã gộp...';
+          if (!mergedPdf) throw new Error('Không thể tạo file PDF gộp.');
+          outputBlob = new Blob([await mergedPdf.save()], { type: 'application/pdf' });
+          outputFileName = 'Trang_Dau_Da_Cat_Va_Che_Gop.pdf';
+        } else {
+          statusText.textContent = 'Đang nén các trang PDF đã xử lý...';
+          outputBlob = await zip.generateAsync({ type: 'blob' });
+          outputFileName = 'Trang_Dau_Da_Cat_Va_Che.zip';
+        }
+
+        const url = URL.createObjectURL(outputBlob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = outputFileName;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        const outputDescription = selectedOutputMode === 'merge'
+          ? 'một PDF đã gộp'
+          : 'một file ZIP';
+        statusText.textContent =
+          `Hoàn tất! Đã cắt và che ${selectedFiles.length} trang đầu, tạo ${outputDescription}.`;
+      } catch (error) {
+        console.error('Lỗi khi cắt, che hoặc xuất PDF:', error);
+        statusText.textContent = `Không thể xử lý file: ${error.message || error}`;
+      } finally {
+        processBtn.disabled = false;
+        fileInput.disabled = false;
+        colorSelect.disabled = false;
+        outputMode.disabled = false;
+      }
+    });
+
+    function getUniquePdfName(fileName, usedNames) {
+      const baseName = fileName.replace(/\.pdf$/i, '') || 'Trang_Dau';
+      let candidate = `${baseName}.pdf`;
+      let suffix = 2;
+      while (usedNames.has(candidate.toLowerCase())) {
+        candidate = `${baseName} (${suffix}).pdf`;
+        suffix++;
+      }
+      usedNames.add(candidate.toLowerCase());
+      return candidate;
+    }
+  </script>
+</body>
+</html>
